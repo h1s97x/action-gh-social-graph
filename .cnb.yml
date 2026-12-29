@@ -49,7 +49,9 @@ main:
             password: ${GITHUB_TOKEN}
             branch: main
             push_tags: true
-            # Rebase 模式：保留 GitHub 仓库特有平台文件，同时避免无条件 force 覆盖远端新提交。
+            # Rebase 模式：在目标分支上重放提交，保留 GitHub 仓库特有平台文件。
+            # 注意：tencentcom/git-sync 的 rebase 实现会对分支与 tag 使用 --force，
+            # 不要把它当作「避免强推」的保证。
             sync_mode: rebase
 
   # PR 创建后跑统一 check，并自动分配处理人和审查人
