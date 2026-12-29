@@ -82,7 +82,7 @@ export class GitHubAPIService {
         // 等待时输出日志
         console.warn(
           `[GitHub API] Rate limit / error ${response.status} on ${endpoint}, ` +
-          `retrying in ${Math.ceil(delayMs / 1000)}s (attempt ${attempt}/${MAX_RETRIES})`
+            `retrying in ${Math.ceil(delayMs / 1000)}s (attempt ${attempt}/${MAX_RETRIES})`
         );
 
         await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -186,9 +186,11 @@ export class GitHubAPIService {
     page = 1,
     perPage = 100
   ): Promise<GitHubContributor[]> {
-    return this.fetch<GitHubContributor[]>(
+    const data = await this.fetch<GitHubContributor[] | null>(
       `/repos/${owner}/${repo}/contributors?page=${page}&per_page=${perPage}`
     );
+    // 空贡献列表返回 204 No Content，解析结果可能为 null/{}，统一归一化为数组
+    return Array.isArray(data) ? data : [];
   }
 
   async getStargazers(

@@ -40,6 +40,13 @@ function isBotAccount(account: { type?: string; login: string }): boolean {
   return account.type === 'Bot' || account.login.endsWith('[bot]');
 }
 
+function normalizeLimit(value: number | undefined, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return fallback;
+  }
+  return Math.floor(value);
+}
+
 export class SocialGraphAnalyzer {
   private api: GitHubAPIService;
 
@@ -51,7 +58,8 @@ export class SocialGraphAnalyzer {
     username: string,
     options: { maxFollowers?: number; maxRepos?: number } = {}
   ): Promise<AnalysisResult> {
-    const { maxFollowers = 50, maxRepos = 15 } = options;
+    const maxFollowers = normalizeLimit(options.maxFollowers, 50);
+    const maxRepos = normalizeLimit(options.maxRepos, 15);
 
     const mainUser = await this.api.getUser(username);
 
@@ -63,9 +71,18 @@ export class SocialGraphAnalyzer {
     const repos = await this.api.getAllRepositories(username, Math.ceil(maxRepos / 100));
     const mutualFollowers = this.findMutualFollowers(followers, following);
     const repoData = await this.analyzeRepositories(repos, maxRepos);
-    const graph = this.buildGraph(mainUser, followers, following, mutualFollowers, repos, repoData);
+    const graph = this.buildGraph(
+      mainUser,
+      followers,
+      following,
+      mutualFollowers,
+      repos,
+      repoData,
+      maxFollowers,
+      maxRepos
+    );
     const recommendations = this.generateRecommendations(mainUser, following, repoData);
-    const insights = this.generateInsights(mainUser, repos, repoData);
+    const insights = this.generateInsights(mainUser, repos.slice(0, maxRepos), repoData);
 
     // 收集限流信息用于日志/报告输出
     const rateLimit = this.api.getRateLimit();
@@ -74,12 +91,12 @@ export class SocialGraphAnalyzer {
       const pct = Math.round((rateLimit.remaining / rateLimit.limit) * 100);
       core.info(
         `⏳ GitHub API rate limit: ${rateLimit.remaining}/${rateLimit.limit} remaining (${pct}%), ` +
-        `resets at ${rateLimit.reset.toISOString()}`
+          `resets at ${rateLimit.reset.toISOString()}`
       );
       if (pct < 20) {
         core.warning(
           `⚠️ Low GitHub API rate limit remaining: ${rateLimit.remaining}/${rateLimit.limit} (${pct}%). ` +
-          `Consider using a Personal Access Token with higher quota.`
+            `Consider using a Personal Access Token with higher quota.`
         );
       }
     }
@@ -113,9 +130,7 @@ export class SocialGraphAnalyzer {
           const repoContributorsRaw = await this.api.getContributors(repo.owner.login, repo.name);
           // 空贡献列表 GitHub 返回 204 No Content，经 JSON 解析后为 null/{}，
           // 这里统一归一化为数组，避免 .filter 崩溃导致整个仓库分析丢失
-          const repoContributors = Array.isArray(repoContributorsRaw)
-            ? repoContributorsRaw
-            : [];
+          const repoContributors = Array.isArray(repoContributorsRaw) ? repoContributorsRaw : [];
           contributors.set(
             repo.full_name,
             // 机器人提交（dependabot / github-actions 等）不计入社交关系，
@@ -140,7 +155,7 @@ export class SocialGraphAnalyzer {
             if (stargazerErr instanceof Error) {
               core.warning(
                 `⚠️ Failed to fetch stargazers for ${repo.full_name}: ${stargazerErr.message}. ` +
-                `Stargazers require authentication. Verify the github-token is valid and has sufficient scope.`
+                  `Stargazers require authentication. Verify the github-token is valid and has sufficient scope.`
               );
             } else {
               core.warning(
@@ -177,7 +192,9 @@ export class SocialGraphAnalyzer {
     repoData: {
       contributors: Map<string, Array<{ login: string; contributions: number }>>;
       stargazers: Map<string, Array<{ login: string; type?: string }>>;
-    }
+    },
+    maxFollowers: number,
+    maxRepos: number
   ): SocialGraph {
     const nodes: GraphNode[] = [];
     const links: GraphLink[] = [];
@@ -195,7 +212,7 @@ export class SocialGraphAnalyzer {
     nodes.push(mainNode);
     nodeMap.set(mainUser.login, mainNode);
 
-    for (const follower of followers.slice(0, 50)) {
+    for (const follower of followers.slice(0, maxFollowers)) {
       if (!nodeMap.has(follower.login)) {
         nodes.push({
           id: follower.login,
@@ -216,7 +233,7 @@ export class SocialGraphAnalyzer {
       mainNode.connections++;
     }
 
-    for (const followee of following.slice(0, 50)) {
+    for (const followee of following.slice(0, maxFollowers)) {
       if (!nodeMap.has(followee.login)) {
         nodes.push({
           id: followee.login,
@@ -236,7 +253,7 @@ export class SocialGraphAnalyzer {
       links.push({ source: mainUser.login, target: followee.login, type: 'follows', weight: 1 });
     }
 
-    for (const repo of repos.slice(0, 10)) {
+    for (const repo of repos.slice(0, maxRepos)) {
       const repoNodeId = `repo:${repo.full_name}`;
       const repoNode: GraphNode = {
         id: repoNodeId,
@@ -255,7 +272,7 @@ export class SocialGraphAnalyzer {
         weight: repo.stargazers_count / 100 || 1,
       });
 
-      for (const contributor of (repoData.contributors.get(repo.full_name) ?? []).slice(0, 5)) {
+      for (const contributor of repoData.contributors.get(repo.full_name) ?? []) {
         if (contributor.login === mainUser.login) continue;
         if (!nodeMap.has(contributor.login)) {
           nodes.push({

@@ -9,11 +9,12 @@ const RATE_LIMIT_HEADERS = {
 };
 
 function stubFetchJson(body: unknown): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(async () =>
-    new Response(JSON.stringify(body), {
-      status: 200,
-      headers: RATE_LIMIT_HEADERS,
-    })
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: RATE_LIMIT_HEADERS,
+      })
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -31,12 +32,8 @@ describe('GitHubAPIService', () => {
     await api.getUser('alice');
 
     const [, init] = fetchMock.mock.calls[0];
-    expect((init.headers as Record<string, string>).Accept).toBe(
-      'application/vnd.github.v3+json'
-    );
-    expect((init.headers as Record<string, string>).Authorization).toBe(
-      'Bearer test-token'
-    );
+    expect((init.headers as Record<string, string>).Accept).toBe('application/vnd.github.v3+json');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');
   });
 
   it('stargazers 使用 v3.star 媒体类型并按 {user, starred_at} 解析', async () => {
@@ -89,9 +86,7 @@ describe('GitHubAPIService', () => {
       'application/vnd.github.v3.star+json'
     );
     const [, init2] = fetchMock.mock.calls[1];
-    expect((init2.headers as Record<string, string>).Accept).toBe(
-      'application/vnd.github.v3+json'
-    );
+    expect((init2.headers as Record<string, string>).Accept).toBe('application/vnd.github.v3+json');
     expect(stars.map((s) => s.user.login)).toEqual(['bob', 'carol']);
     expect(stars[0].starred_at).toBe(''); // 回退路径无标星时间
   });
@@ -123,6 +118,15 @@ describe('GitHubAPIService', () => {
     expect(stars.map((s) => s.user.login)).toEqual(['bob']);
   });
 
+  it('contributors 返回 204 空响应时归一化为空数组', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new GitHubAPIService('test-token');
+
+    await expect(api.getContributors('alice', 'empty-contribs')).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('无 token 时不发送 Authorization 头', async () => {
     const fetchMock = stubFetchJson([]);
     const api = new GitHubAPIService();
@@ -130,8 +134,6 @@ describe('GitHubAPIService', () => {
     await api.getFollowers('alice');
 
     const [, init] = fetchMock.mock.calls[0];
-    expect(init.headers as Record<string, string>).not.toHaveProperty(
-      'Authorization'
-    );
+    expect(init.headers as Record<string, string>).not.toHaveProperty('Authorization');
   });
 });

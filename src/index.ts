@@ -3,12 +3,25 @@ import * as github from '@actions/github';
 import { createSocialGraphAnalyzer } from './lib/github/analyzer';
 import { generateMarkdownReport } from './reporter';
 
+function parseNonNegativeIntegerInput(name: string, defaultValue: number): number {
+  const raw = core.getInput(name).trim();
+  if (!raw) return defaultValue;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`Invalid ${name} input: "${raw}". Expected a non-negative integer.`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`Invalid ${name} input: "${raw}". Value is too large.`);
+  }
+  return value;
+}
+
 async function run(): Promise<void> {
   try {
     const token = core.getInput('github-token', { required: true });
     const usernameInput = core.getInput('username');
-    const maxFollowers = parseInt(core.getInput('max-followers') || '50');
-    const maxRepos = parseInt(core.getInput('max-repos') || '15');
+    const maxFollowers = parseNonNegativeIntegerInput('max-followers', 50);
+    const maxRepos = parseNonNegativeIntegerInput('max-repos', 15);
     const commentOnPR = core.getInput('comment-on-pr') === 'true';
 
     // 确定目标用户名：优先用输入，其次取 PR 作者，最后取事件触发者
@@ -60,10 +73,11 @@ async function run(): Promise<void> {
       const { owner, repo } = github.context.repo;
       const prNumber = github.context.payload.pull_request.number;
 
-      const { data: comments } = await octokit.rest.issues.listComments({
+      const comments = await octokit.paginate(octokit.rest.issues.listComments, {
         owner,
         repo,
         issue_number: prNumber,
+        per_page: 100,
       });
 
       const existing = comments.find(

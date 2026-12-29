@@ -374,4 +374,38 @@ describe('SocialGraphAnalyzer', () => {
       expect(result.recommendations.map((r) => r.user.login)).toEqual(['grace']); // star 信号不受影响
     });
   });
+  describe('max-* 输入生效 (analyzeUser limits)', () => {
+    it('maxFollowers 超过 50 时图谱不再被固定截断为 50，并按上限截断', async () => {
+      const followers = Array.from({ length: 60 }, (_, i) => makeFollower(`f${i}`));
+      const mock = new MockGitHubAPI({ user: mainUser, followers });
+
+      const analyzer = createAnalyzer(mock);
+      const all = await analyzer.analyzeUser('alice', { maxFollowers: 60, maxRepos: 0 });
+      expect(all.graph.stats.userNodes).toBe(61); // 主用户 + 60 个关注者
+      expect(all.graph.stats.totalLinks).toBe(60);
+
+      const capped = await analyzer.analyzeUser('alice', { maxFollowers: 10, maxRepos: 0 });
+      expect(capped.graph.stats.userNodes).toBe(11);
+      expect(capped.graph.stats.totalLinks).toBe(10);
+    });
+
+    it('maxRepos 与每仓贡献者上限不再固定为 10/5', async () => {
+      const repos = Array.from({ length: 12 }, (_, i) => makeRepo(`alice/repo-${i}`, 10));
+      const contributors = Array.from({ length: 7 }, (_, i) => makeContributor(`dev${i}`, 10 - i));
+      const mock = new MockGitHubAPI({
+        user: mainUser,
+        repos,
+        contributorsByRepo: { 'alice/repo-0': contributors },
+      });
+
+      const analyzer = createAnalyzer(mock);
+      const result = await analyzer.analyzeUser('alice', { maxFollowers: 50, maxRepos: 12 });
+      expect(result.graph.stats.repoNodes).toBe(12);
+      // 主用户 + 7 个贡献者（旧实现只取前 5 个）
+      expect(result.graph.stats.userNodes).toBe(8);
+
+      const capped = await analyzer.analyzeUser('alice', { maxFollowers: 50, maxRepos: 3 });
+      expect(capped.graph.stats.repoNodes).toBe(3);
+    });
+  });
 });

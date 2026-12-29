@@ -29965,12 +29965,25 @@ const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
 const analyzer_1 = __nccwpck_require__(3161);
 const reporter_1 = __nccwpck_require__(5622);
+function parseNonNegativeIntegerInput(name, defaultValue) {
+    const raw = core.getInput(name).trim();
+    if (!raw)
+        return defaultValue;
+    if (!/^\d+$/.test(raw)) {
+        throw new Error(`Invalid ${name} input: "${raw}". Expected a non-negative integer.`);
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) {
+        throw new Error(`Invalid ${name} input: "${raw}". Value is too large.`);
+    }
+    return value;
+}
 async function run() {
     try {
         const token = core.getInput('github-token', { required: true });
         const usernameInput = core.getInput('username');
-        const maxFollowers = parseInt(core.getInput('max-followers') || '50');
-        const maxRepos = parseInt(core.getInput('max-repos') || '15');
+        const maxFollowers = parseNonNegativeIntegerInput('max-followers', 50);
+        const maxRepos = parseNonNegativeIntegerInput('max-repos', 15);
         const commentOnPR = core.getInput('comment-on-pr') === 'true';
         // 确定目标用户名：优先用输入，其次取 PR 作者，最后取事件触发者
         let targetUsername = usernameInput.trim();
@@ -30006,10 +30019,11 @@ async function run() {
             const octokit = github.getOctokit(token);
             const { owner, repo } = github.context.repo;
             const prNumber = github.context.payload.pull_request.number;
-            const { data: comments } = await octokit.rest.issues.listComments({
+            const comments = await octokit.paginate(octokit.rest.issues.listComments, {
                 owner,
                 repo,
                 issue_number: prNumber,
+                per_page: 100,
             });
             const existing = comments.find((c) => c.user?.type === 'Bot' && c.body?.includes('GitHub Social Graph'));
             if (existing) {
@@ -30110,12 +30124,19 @@ const STAR_SIGNAL_WEIGHT = 2;
 function isBotAccount(account) {
     return account.type === 'Bot' || account.login.endsWith('[bot]');
 }
+function normalizeLimit(value, fallback) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        return fallback;
+    }
+    return Math.floor(value);
+}
 class SocialGraphAnalyzer {
     constructor(api) {
         this.api = api ?? (0, api_1.createGitHubAPI)();
     }
     async analyzeUser(username, options = {}) {
-        const { maxFollowers = 50, maxRepos = 15 } = options;
+        const maxFollowers = normalizeLimit(options.maxFollowers, 50);
+        const maxRepos = normalizeLimit(options.maxRepos, 15);
         const mainUser = await this.api.getUser(username);
         const [followers, following] = await Promise.all([
             this.api.getAllFollowers(username, Math.ceil(maxFollowers / 100)),
@@ -30124,9 +30145,9 @@ class SocialGraphAnalyzer {
         const repos = await this.api.getAllRepositories(username, Math.ceil(maxRepos / 100));
         const mutualFollowers = this.findMutualFollowers(followers, following);
         const repoData = await this.analyzeRepositories(repos, maxRepos);
-        const graph = this.buildGraph(mainUser, followers, following, mutualFollowers, repos, repoData);
+        const graph = this.buildGraph(mainUser, followers, following, mutualFollowers, repos, repoData, maxFollowers, maxRepos);
         const recommendations = this.generateRecommendations(mainUser, following, repoData);
-        const insights = this.generateInsights(mainUser, repos, repoData);
+        const insights = this.generateInsights(mainUser, repos.slice(0, maxRepos), repoData);
         // 收集限流信息用于日志/报告输出
         const rateLimit = this.api.getRateLimit();
         if (rateLimit && rateLimit.remaining !== undefined && rateLimit.limit > 0) {
@@ -30160,9 +30181,7 @@ class SocialGraphAnalyzer {
                     const repoContributorsRaw = await this.api.getContributors(repo.owner.login, repo.name);
                     // 空贡献列表 GitHub 返回 204 No Content，经 JSON 解析后为 null/{}，
                     // 这里统一归一化为数组，避免 .filter 崩溃导致整个仓库分析丢失
-                    const repoContributors = Array.isArray(repoContributorsRaw)
-                        ? repoContributorsRaw
-                        : [];
+                    const repoContributors = Array.isArray(repoContributorsRaw) ? repoContributorsRaw : [];
                     contributors.set(repo.full_name, 
                     // 机器人提交（dependabot / github-actions 等）不计入社交关系，
                     // 在聚合入口统一过滤 —— 图谱节点、推荐、洞察三处同时受益
@@ -30204,7 +30223,7 @@ class SocialGraphAnalyzer {
         await Promise.all(workers);
         return { contributors, stargazers };
     }
-    buildGraph(mainUser, followers, following, mutualFollowers, repos, repoData) {
+    buildGraph(mainUser, followers, following, mutualFollowers, repos, repoData, maxFollowers, maxRepos) {
         const nodes = [];
         const links = [];
         const nodeMap = new Map();
@@ -30219,7 +30238,7 @@ class SocialGraphAnalyzer {
         };
         nodes.push(mainNode);
         nodeMap.set(mainUser.login, mainNode);
-        for (const follower of followers.slice(0, 50)) {
+        for (const follower of followers.slice(0, maxFollowers)) {
             if (!nodeMap.has(follower.login)) {
                 nodes.push({
                     id: follower.login,
@@ -30239,7 +30258,7 @@ class SocialGraphAnalyzer {
             links.push({ source: follower.login, target: mainUser.login, type: 'follows', weight: 1 });
             mainNode.connections++;
         }
-        for (const followee of following.slice(0, 50)) {
+        for (const followee of following.slice(0, maxFollowers)) {
             if (!nodeMap.has(followee.login)) {
                 nodes.push({
                     id: followee.login,
@@ -30258,7 +30277,7 @@ class SocialGraphAnalyzer {
             }
             links.push({ source: mainUser.login, target: followee.login, type: 'follows', weight: 1 });
         }
-        for (const repo of repos.slice(0, 10)) {
+        for (const repo of repos.slice(0, maxRepos)) {
             const repoNodeId = `repo:${repo.full_name}`;
             const repoNode = {
                 id: repoNodeId,
@@ -30276,7 +30295,7 @@ class SocialGraphAnalyzer {
                 type: 'stars',
                 weight: repo.stargazers_count / 100 || 1,
             });
-            for (const contributor of (repoData.contributors.get(repo.full_name) ?? []).slice(0, 5)) {
+            for (const contributor of repoData.contributors.get(repo.full_name) ?? []) {
                 if (contributor.login === mainUser.login)
                     continue;
                 if (!nodeMap.has(contributor.login)) {
@@ -30524,7 +30543,9 @@ class GitHubAPIService {
         return this.fetch(`/users/${username}/repos?page=${page}&per_page=${perPage}&type=${type}&sort=updated`);
     }
     async getContributors(owner, repo, page = 1, perPage = 100) {
-        return this.fetch(`/repos/${owner}/${repo}/contributors?page=${page}&per_page=${perPage}`);
+        const data = await this.fetch(`/repos/${owner}/${repo}/contributors?page=${page}&per_page=${perPage}`);
+        // 空贡献列表返回 204 No Content，解析结果可能为 null/{}，统一归一化为数组
+        return Array.isArray(data) ? data : [];
     }
     async getStargazers(owner, repo, page = 1, perPage = 100) {
         const endpoint = `/repos/${owner}/${repo}/stargazers?page=${page}&per_page=${perPage}`;
