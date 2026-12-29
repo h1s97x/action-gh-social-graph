@@ -35,7 +35,8 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: write
+      contents: read        # 读取仓库/贡献者数据；私有仓库需额外授权
+      pull-requests: write  # 发布或更新 PR 评论
     steps:
       - uses: h1s97x/action-gh-social-graph@v1
         with:
@@ -86,8 +87,8 @@ jobs:
 |-------|---------------------|-----------------|------------------|
 | `github-token` | GitHub token for API calls and PR comments / 用于 API 调用和 PR 评论的 Token | Yes / 是 | `${{ github.token }}` |
 | `username` | GitHub username to analyze. Defaults to PR author / 要分析的用户名，默认为 PR 作者 | No / 否 | `''` |
-| `max-followers` | Maximum number of followers to analyze / 最多分析的关注者数量 | No / 否 | `50` |
-| `max-repos` | Maximum number of repositories to analyze / 最多分析的仓库数量 | No / 否 | `15` |
+| `max-followers` | Maximum number of followers **and** following to analyze (each capped separately) / 最多分析的关注者数量（关注者与关注中列表分别截断） | No / 否 | `50` |
+| `max-repos` | Maximum number of repositories included in the graph and detailed analysis / 最多分析的仓库数量 | No / 否 | `15` |
 | `comment-on-pr` | Post report as a PR comment / 将报告发布为 PR 评论 | No / 否 | `true` |
 
 ---
@@ -109,8 +110,15 @@ jobs:
 
 ```yaml
 permissions:
+  contents: read        # read repository / contributor data / 读取仓库与贡献者数据
   pull-requests: write  # required for PR comments / PR 评论所需权限
 ```
+
+### Token and fallback behavior / Token 与降级行为
+
+- `github-token` defaults to the built-in `GITHUB_TOKEN`; with `contents: read` it can analyze public repository data, and with `pull-requests: write` it can post/update the PR comment. For private repositories, pass a PAT that can read them (the default token only sees repositories allowed by the workflow permissions). / `github-token` 默认使用内置 `GITHUB_TOKEN`；`contents: read` 可读取公开仓库数据，`pull-requests: write` 用于发布/更新 PR 评论。分析私有仓库请传入有读取权限的 PAT（默认 Token 只能看到 workflow 权限允许的仓库）。
+- Stargazers are requested first with the `application/vnd.github.v3.star+json` media type. On 401/403 the action retries with the default media type, then anonymously for public repositories. If every attempt fails (for example a private repository without access), it logs a warning and omits star-based signals for that repository; the rest of the report is still generated. / 星标接口优先使用 `star+json` 媒体类型；遇到 401/403 会回退到默认媒体类型，再对公开仓库匿名重试。全部失败时（如无权限的私有仓库）只输出告警并跳过该仓库的星标信号，报告其余部分仍会生成。
+- `max-followers` / `max-repos` must be non-negative integers; invalid values fail the step with a clear error. / 两个上限必须是非负整数，非法值会让步骤明确失败。
 
 ---
 

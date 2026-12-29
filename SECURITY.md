@@ -49,7 +49,8 @@ This action makes GitHub API calls using the provided token. To stay secure:
 
 本 Action 使用所提供的 Token 调用 GitHub API。为确保安全，请注意：
 
-- Use the minimal permissions required; prefer the auto-generated `GITHUB_TOKEN` over a personal token / 使用最小所需权限；优先使用自动生成的 `GITHUB_TOKEN` 而非个人 Token
+- Use the minimal permissions required; prefer the auto-generated `GITHUB_TOKEN` over a personal token. Grant `contents: read` for repository analysis and `pull-requests: write` only when PR comments are enabled / 使用最小所需权限；优先使用自动生成的 `GITHUB_TOKEN` 而非个人 Token；仓库分析需要 `contents: read`，仅在启用 PR 评论时授予 `pull-requests: write`
+- The action only sends the token to `api.github.com`; stargazer requests that hit 401/403 fall back to anonymous public requests and log a warning if all attempts fail / Action 只将 Token 发往 `api.github.com`；星标请求遇到 401/403 时会回退为公开匿名请求，全部失败时输出告警
 - Treat the action output as untrusted data and sanitize it before rendering / 将 Action 输出视为不可信数据，渲染前进行清洗
 - Keep your token secret and never commit it to the repository / 妥善保管 Token，切勿将其提交到仓库
 - The action may expose follower/collaborator data; review privacy implications before enabling it on public repositories / Action 可能暴露关注者/协作者数据；在公开仓库启用前请评估隐私影响
