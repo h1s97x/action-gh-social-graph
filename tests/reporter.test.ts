@@ -133,4 +133,82 @@ describe('generateMarkdownReport', () => {
     expect(report).toContain('4000/5000');
     expect(report).toContain('80%');
   });
+
+  it('应转义 Markdown/HTML 字段并阻断标题与链接注入', () => {
+    const result = makeResult({
+      insights: {
+        topCollaborators: [],
+        languageDistribution: { 'Type`Script\n## evil': 3 },
+        topStarredRepos: [
+          {
+            repo: {
+              full_name: 'alice/repo|bad',
+              html_url: 'javascript:alert(1)',
+              description: 'line1\n## injected <script>alert(1)</script> `x`',
+              stargazers_count: 1,
+            } as never,
+            stargazers: 1,
+          },
+        ],
+      },
+    });
+    const report = generateMarkdownReport('alice\n## user', result);
+
+    expect(report).not.toContain('\n## user');
+    expect(report).not.toContain('\n## injected');
+    expect(report).not.toContain('\n## evil');
+    expect(report).not.toContain('<script>');
+    expect(report).not.toContain('javascript:');
+    expect(report).toContain('`Type\'Script ## evil` ×3');
+    expect(report).toContain('alice/repo\\|bad');
+    expect(report).toContain('](#)');
+  });
+
+  it('应清洗用户/推荐中可能注入的登录名与推荐理由', () => {
+    const result = makeResult({
+      recommendations: [
+        {
+          user: { login: 'evil|name)\n## injected' } as never,
+          score: 1,
+          reasons: ['line1\nline2 `code` <img src=x>'],
+        },
+      ],
+    });
+    const report = generateMarkdownReport('alice', result);
+
+    expect(report).not.toContain('\n## injected');
+    expect(report).not.toContain('<img');
+    expect(report).toContain('evil%7Cname)%0A%23%23%20injected');
+    expect(report).toContain('evil\\|name\\) \\#\\# injected');
+    expect(report).toContain('line1 line2 \\`code\\` &lt;img src=x&gt;');
+  });
+
+  it('应截断超长仓库描述并折叠换行', () => {
+    const longDesc = `${'a'.repeat(250)}\nsecond line`;
+    const result = makeResult({
+      insights: {
+        topCollaborators: [],
+        languageDistribution: {},
+        topStarredRepos: [
+          {
+            repo: {
+              full_name: 'alice/repo-a',
+              html_url: 'https://github.com/alice/repo-a',
+              description: longDesc,
+              stargazers_count: 100,
+            } as never,
+            stargazers: 100,
+          },
+        ],
+      },
+    });
+    const report = generateMarkdownReport('alice', result);
+    const lines = report.split('\n');
+    const repoIndex = lines.findIndex((line) => line.startsWith('- [alice/repo-a]'));
+    expect(repoIndex).toBeGreaterThanOrEqual(0);
+    const descLine = lines[repoIndex + 1].trim();
+    expect(descLine.endsWith('…')).toBe(true);
+    expect(Array.from(descLine).length).toBeLessThanOrEqual(160);
+    expect(report).not.toContain('second line');
+  });
 });
