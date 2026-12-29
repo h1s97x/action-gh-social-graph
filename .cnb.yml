@@ -1,36 +1,41 @@
-# CNB 流水线配置
-# 参考 h1s97x/sduthesis 的流水线设计进行优化：
-#   0. 双向同步总览（重点）：
-#      - CNB → GitHub：本流水线 push 到 main 时自动同步（见下方第 1 条）
-#      - GitHub → CNB：由 .github/workflows/sync-cnb.yml 兜底反向同步（直接改 GitHub 再回灌 CNB），
-#        与下方构成双向闭环，排除 .cnb*/.github/ 避免同步环死循环。
-#   1. Git Sync：每次 push 到 main 后，使用官方 tencentcom/git-sync 插件自动同步到 GitHub
-#      （h1s97x/action-gh-social-graph），sync_mode: rebase（Rebase 模式），
-#      保留 GitHub 仓库特有平台文件（如 .github/workflows/*.yml），避免无条件 force 覆盖远端提交。
-#      敏感信息（GITHUB_USERNAME / GITHUB_TOKEN）存放在密钥仓库 secret-env，通过 imports 引用。
-#   2. 手动触发（Web Trigger）：从 GitHub 拉取最新提交到 CNB（GitHub → CNB），
-#      使用 git-sync 插件 sync_mode: pull，按钮见 .cnb/web_trigger.yml。
-#   3. Issue / PR 自动分配处理人 / 审查人：创建后自动将处理人、审查人设置为仓库维护者。
-#   4. Tag 发布：v* tag 触发时构建 dist 产物并创建 Release + 上传附件。
-#   5. PR 门禁：typecheck + test + lint。
-
-# PR 门禁公共配置（typecheck + test + lint）
-.pr-gate: &pr-gate
+# CI 治理模板：contrib-core/docs/ci-template.md
+# profile: node-npm
+# 说明：CNB 是唯一源仓库与唯一 CI；GitHub Actions 校验 workflow 已移除，
+# 仅保留 .github/workflows/release.yml 承担 GitHub Release 职责。
+# push 到 main 自动同步到 GitHub（tencentcom/git-sync），GitHub → CNB 的静默反向同步已移除，
+# 需要时使用 web_trigger_pull_from_github 人工兜底。
+# 敏感信息（GITHUB_USERNAME / GITHUB_TOKEN）存放在密钥仓库 secret-env，通过 imports 引用。
+.check: &check
   docker:
-    image: node:20
+    image: node:22
+  lock:
+    cancel-in-progress: true
   stages:
-    - name: install
-      script: npm ci
-    - name: typecheck
-      script: npm run typecheck
-    - name: test
-      script: npm run test
     - name: lint
-      script: npm run lint
+      timeout: 30m
+      script: |
+        npm ci
+        npm run lint
+    - name: typecheck
+      timeout: 30m
+      script: |
+        npm run typecheck
+    - name: test
+      timeout: 30m
+      script: |
+        npm run test
+    - name: build
+      timeout: 30m
+      script: |
+        npm run build
+        # Action 入口 dist/index.js 受版本控制：确保构建产物与源码一致
+        git diff --exit-code -- dist
 
 main:
-  # push 到 main 后自动同步到 GitHub
+  # push 到 main：先跑统一 check，通过后自动同步到 GitHub
   push:
+    - name: check
+      <<: *check
     - name: sync-to-github
       imports:
         - https://cnb.cool/h1s97x/secret-env/-/blob/main/env.yml
@@ -47,8 +52,10 @@ main:
             # Rebase 模式：保留 GitHub 仓库特有平台文件，同时避免无条件 force 覆盖远端新提交。
             sync_mode: rebase
 
-  # PR 创建后自动分配处理人和审查人 + PR 门禁
-  pull_request.target:
+  # PR 创建后跑统一 check，并自动分配处理人和审查人
+  pull_request:
+    - name: check
+      <<: *check
     - name: auto-assign-pr-owner
       env:
         PR_REVIEWER: h1s97x
@@ -62,13 +69,10 @@ main:
           type: git:reviewer
           options:
             type: add-reviewer-from-repo-members
-    - name: pr-gate
-      <<: *pr-gate
 
 # 兜底分支：web_trigger / issue.* / tag_push 等事件
 $:
-  # 手动触发：从 GitHub 拉取（GitHub → CNB）
-  # 使用官方 tencentcom/git-sync 插件 + sync_mode: pull，按钮见 .cnb/web_trigger.yml
+  # 手动触发：从 GitHub 拉取（GitHub → CNB 人工兜底）
   web_trigger_pull_from_github:
     - name: web-trigger-pull-from-github
       imports:

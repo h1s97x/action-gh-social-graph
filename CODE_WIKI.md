@@ -35,14 +35,13 @@
 action-gh-social-graph/
 ├── .github/
 │   ├── workflows/
-│   │   ├── build.yml              # CI：push 到 main 时自动构建 dist/
-│   │   └── release.yml            # CD：打 tag 时自动发布 GitHub Release
+│   │   └── release.yml            # CD：打 tag 时自动发布 GitHub Release（仅保留这一条 GitHub workflow）
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml         # Bug 报告模板
 │   │   └── feature_request.yml    # 功能建议模板
 │   ├── CODEOWNERS                 # 代码负责人配置
 │   └── PULL_REQUEST_TEMPLATE.md   # PR 模板
-├── .cnb.yml                       # CNB 流水线：自动同步到 GitHub
+├── .cnb.yml                       # 唯一 CI：统一 lint/typecheck/test/build + 同步/发布
 ├── src/
 │   ├── index.ts                   # 入口文件，Action 主逻辑（协调器）
 │   ├── reporter.ts                # Markdown 报告生成器
@@ -639,18 +638,13 @@ permissions:
 
 ## 6. CI/CD 工作流
 
-### 6.1 构建工作流 — `.github/workflows/build.yml`
+### 6.1 构建校验（CNB 统一 check）
 
-| 触发条件 | `push` 到 `main` 分支，变更路径 `src/**`、`package.json` 或 `tsconfig.json` |
-|----------|---------|
-| 运行环境 | `ubuntu-latest`，Node.js 20 |
+原 `.github/workflows/build.yml` 已移除；构建校验统一在 CNB `.cnb.yml` 的 `check` 流水线执行：
 
-**流程**:
-1. `actions/checkout@v4` — 检出代码（使用 `GITHUB_TOKEN` 以便后续提交）
-2. `actions/setup-node@v4` — 配置 Node.js 20
-3. `npm install` — 安装依赖
-4. `npm run build` — 执行 `ncc build src/index.ts -o dist --source-map --license licenses.txt`
-5. `stefanzweifel/git-auto-commit-action@v5` — 自动提交 `dist/` 目录变更
+1. `pull_request` 与 `main.push` 均运行 `lint → typecheck → test → build`
+2. `npm run build` 生成 `dist/`，随后 `git diff --exit-code -- dist` 确认受版本控制的 `dist/index.js` 等产物与源码一致
+3. 若二者不一致，流水线转红，需要在本地重建并提交 `dist/` 后再合并
 
 ### 6.2 发布工作流 — `.github/workflows/release.yml`
 
@@ -670,18 +664,18 @@ permissions:
 
 ### 6.3 CNB 流水线 — `.cnb.yml`
 
-**CNB**（cnb.cool）平台的 CI/CD 配置，用于自动同步到 GitHub：
+**CNB**（cnb.cool）是唯一源仓库与唯一 CI；GitHub → CNB 的反向同步 workflow 已移除：
 
 | 触发条件 | 说明 |
 |----------|------|
-| `push` 到 `main` | 自动同步到 GitHub 同名仓库的 `main` 分支 |
-| `pull_request` | 执行 PR 门禁：`typecheck` → `test` → `lint` |
-| `web_trigger` (手动) | 在 CNB 平台手动触发同步 |
+| `push` 到 `main` | 先运行统一 `check`（lint → typecheck → test → build），通过后自动同步到 GitHub 同名仓库的 `main` 分支 |
+| `pull_request` | 运行统一 `check` 门禁，并自动分配处理人与审查人 |
+| `web_trigger` (手动) | 在 CNB 平台手动触发从 GitHub 拉取（人工兜底） |
+| `tag_push` | 构建 `dist`、创建 CNB Release 并上传附件 |
 
 **同步机制**:
-- 通过密钥仓库 `h1s97x/secret-env` 注入 `GITHUB_TOKEN`
-- 添加 GitHub 远程仓库并 push `HEAD:main`
-- 完成后清理远程仓库引用
+- 通过密钥仓库 `h1s97x/secret-env` 注入 `GITHUB_TOKEN`，由 `tencentcom/git-sync` 插件同步
+- GitHub 侧仅保留 tag-only 的 `release.yml`（承担 GitHub Release 职责）
 
 ---
 
