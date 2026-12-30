@@ -1,0 +1,21 @@
+name: Workflow Lint
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    uses: h1s97x/.github/.github/workflows/workflow-lint.yml@main # zizmor: ignore[unpinned-uses] trusted central template; keep @main for lint updates
+    with:
+      workflow-paths: ".github/workflows"
+      allow-zizmor-findings: true
